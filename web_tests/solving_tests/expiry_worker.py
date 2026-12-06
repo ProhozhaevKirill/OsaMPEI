@@ -70,7 +70,7 @@ def run(stop, interval=1, workers=2, *, once=False):
                 ).exclude(pk__in=excluded).order_by('pk').values_list('pk', flat=True)[:capacity]) if capacity else []
                 for attempt_id in ids:
                     # Freeze expired attempts before taking an immutable snapshot.
-                    attempt = submit_attempt(attempt_id)
+                    attempt = submit_attempt(attempt_id, defer_grading=True)
                     if not attempt.result_id:
                         future = pool.submit(grade_snapshot, attempt.questions, attempt.answers)
                         pending[attempt_id] = (future, attempt.revision)

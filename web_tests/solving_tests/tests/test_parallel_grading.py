@@ -9,7 +9,7 @@ from unittest.mock import patch
 from django.core.management import call_command, CommandError
 from django.test import SimpleTestCase, TransactionTestCase
 
-from solving_tests.attempts import RevisionConflict, finish_attempt, start_attempt, update_attempt
+from solving_tests.attempts import RevisionConflict, finish_attempt, start_attempt, submit_attempt, update_attempt
 from solving_tests.expiry_worker import create_pool, grade_snapshot, run
 from solving_tests.models import StudentResult, TestAttempt
 from users.models import CustomUser
@@ -42,7 +42,8 @@ class ParallelGradingTests(TransactionTestCase):
 
     def test_worker_drains_queue_and_repeated_run_does_not_duplicate_results(self):
         attempt = start_attempt(self.student, self.test)
-        update_attempt(attempt.pk, 0, {'0': '4'}, finish=True)
+        update_attempt(attempt.pk, 0, {'0': '4'})
+        submit_attempt(attempt.pk, defer_grading=True)
         other = CustomUser.objects.create_user('parallel@example.com', 'pass', role='student')
         deadline = timezone.now() - timedelta(seconds=1)
         expired = TestAttempt.objects.create(student=other, test=self.test, attempt_number=1,
@@ -62,7 +63,7 @@ class ParallelGradingTests(TransactionTestCase):
 
     def test_outdated_evaluation_cannot_be_persisted(self):
         attempt = start_attempt(self.student, self.test)
-        submitted = update_attempt(attempt.pk, 0, {'0': '4'}, finish=True)
+        submitted = submit_attempt(attempt.pk, defer_grading=True)
         with self.assertRaises(RevisionConflict):
             finish_attempt(attempt.pk, evaluation=(0, []), expected_revision=submitted.revision - 1)
         self.assertFalse(StudentResult.objects.exists())

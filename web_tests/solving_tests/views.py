@@ -59,32 +59,41 @@ def list_test(request):
         student = StudentData.objects.get(data_map=user)
         student_group = student.group
         now = timezone.now()
-        all_tests = AboutTest.objects.filter(
+        available_tests = AboutTest.objects.filter(
             publishedgroup__group_name=student_group,
             is_published=1,
         ).filter(
             Q(publish_from__isnull=True) | Q(publish_from__lte=now),
             Q(publish_until__isnull=True) | Q(publish_until__gt=now),
-        ).distinct()
+        )
+        student_results = StudentResult.objects.filter(student=user)
+        available_ids = set(available_tests.values_list('pk', flat=True))
+        all_tests = AboutTest.objects.filter(
+            Q(pk__in=available_ids) | Q(pk__in=student_results.values('test_id'))
+        ).order_by('name_tests')
 
         tests_with_status = []
         for test in all_tests:
-            attempts = StudentResult.objects.filter(student=user, test=test).count()
-            remaining_attempts = test.num_of_attempts - attempts
-
-            # Получаем лучший результат студента
-            result_qs = StudentResult.objects.filter(student=user, test=test)
+            result_qs = student_results.filter(test=test)
+            attempts = result_qs.count()
+            remaining_attempts = max(0, test.num_of_attempts - attempts)
+            is_available = test.pk in available_ids
+            is_completed = test.num_of_attempts > 0 and attempts >= test.num_of_attempts
             best_result = result_qs.order_by('-result_points', '-attempt_number').first()
             latest_result = result_qs.order_by('-attempt_number').first()
 
             test_data = {
                 'test': test,
                 'remaining_attempts': remaining_attempts,
-                'is_completed': test.num_of_attempts > 0 and attempts >= test.num_of_attempts,
+                'is_completed': is_completed,
+                'is_available': is_available,
+                'can_solve': is_available and not is_completed,
                 'attempts_count': attempts,
                 'best_result': best_result,
                 'latest_result': latest_result,
-                'active_attempt': TestAttempt.objects.filter(student=user, test=test, result__isnull=True).exists(),
+                'active_attempt': is_available and TestAttempt.objects.filter(
+                    student=user, test=test, result__isnull=True, submitted_at__isnull=True,
+                ).exists(),
             }
             tests_with_status.append(test_data)
 
@@ -566,7 +575,7 @@ def view_completed_result(request, slug_name):
         return redirect('solving_tests:list_test')
 
     # Берем лучший результат
-    best_result = results.order_by('-result_points').first()
+    best_result = results.order_by('-result_points', '-attempt_number').first()
     from .models import TestAttempt
     saved_attempt = TestAttempt.objects.filter(result=best_result).first()
     if saved_attempt:

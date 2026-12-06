@@ -41,6 +41,39 @@ class AttemptTests(TestCase):
         self.assertEqual(attempt.deadline, again.deadline)
         self.assertFalse(StudentResult.objects.exists())
 
+    def test_results_link_survives_unpublication_with_attempts_remaining(self):
+        attempt = start_attempt(self.student, self.test)
+        update_attempt(attempt.pk, 0, {'0': '4'}, finish=True)
+        slug = self.test.name_slug_tests
+        listing = reverse('solving_tests:list_test')
+        results = reverse('solving_tests:view_completed_result', args=[slug])
+        solve = reverse('solving_tests:new_attempt', args=[slug])
+
+        response = self.client.get(listing)
+        self.assertContains(response, results)
+        self.assertContains(response, solve)
+
+        self.client.force_login(self.test.creator.data_map)
+        response = self.client.post(reverse('create_tests:unpublish_test', args=[slug]))
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['success'])
+        self.assertFalse(PublishedGroup.objects.filter(test_name=self.test).exists())
+        self.client.force_login(self.student)
+        for mode in ('only_score', 'show_correct'):
+            AboutTest.objects.filter(pk=self.test.pk).update(result_display_mode=mode)
+            with self.subTest(mode=mode):
+                response = self.client.get(results, follow=True)
+                self.assertTemplateUsed(response, 'solving_tests/result.html')
+                self.assertEqual(response.context['result_display_mode'], mode)
+                self.assertEqual(response.context['result'], 2)
+                self.assertEqual(response.context['show_correct_answers'], mode == 'show_correct')
+
+        response = self.client.get(listing)
+        self.assertContains(response, results)
+        self.assertNotContains(response, solve)
+        self.assertRedirects(self.client.post(solve), listing)
+        self.assertEqual(TestAttempt.objects.filter(student=self.student, test=self.test).count(), 1)
+
     def test_draft_roundtrip_and_snapshot_survives_teacher_edits(self):
         attempt = start_attempt(self.student, self.test)
         update_attempt(attempt.pk, 0, {'0': '4'})
@@ -69,8 +102,6 @@ class AttemptTests(TestCase):
         with patch('solving_tests.attempts.timezone.now', return_value=attempt.deadline + timedelta(seconds=1)):
             done = update_attempt(attempt.pk, 1, {'0': '999'}, finish=True)
         self.assertEqual(done.answers, ['4'])
-        self.assertIsNone(done.result_id)
-        done = finish_attempt(attempt.pk)
         self.assertEqual(done.result.result_points, 2)
         self.assertEqual(done.result.completed_at, attempt.deadline)
         self.assertEqual(done.result.time_spent, timedelta(minutes=10))
@@ -164,30 +195,28 @@ class AttemptTests(TestCase):
         from django.core.management import get_commands
         self.assertEqual(get_commands()['runserver'], 'solving_tests')
 
-    def test_submission_returns_before_grading_and_worker_publishes_results(self):
+    def test_automatic_submission_returns_completed_result(self):
         attempt = start_attempt(self.student, self.test)
         api = reverse('solving_tests:attempt_api', args=[self.test.name_slug_tests, attempt.pk])
         url = reverse('solving_tests:attempt_result', args=[self.test.name_slug_tests, attempt.pk])
-        with patch('solving_tests.attempts.evaluate', side_effect=AssertionError('Must not grade in submit')):
-            response = self.client.post(api, json.dumps({'action': 'finish', 'revision': 0, 'changes': {'0': '4'}}), content_type='application/json')
-            self.assertEqual(response.status_code, 200)
-            self.assertTrue(response.json()['submitted'])
-            self.assertFalse(response.json()['completed'])
-            self.assertTemplateUsed(self.client.get(url), 'solving_tests/submitted.html')
-        submitted = TestAttempt.objects.get(pk=attempt.pk)
-        update_attempt(attempt.pk, submitted.revision, {'0': '999'})
-        expire_attempts()
+        response = self.client.post(api, json.dumps({'action': 'finish', 'revision': 0, 'changes': {'0': '4'}}),
+                                    content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['submitted'])
+        self.assertTrue(response.json()['completed'])
         attempt.refresh_from_db()
-        self.assertEqual(attempt.answers, ['4'])
         self.assertEqual(attempt.result.result_points, 2)
-        self.assertEqual(attempt.result.completed_at, submitted.submitted_at)
-        self.assertTrue(self.client.get(api).json()['completed'])
+        self.assertEqual(attempt.result.completed_at, attempt.submitted_at)
         with patch('solving_tests.attempt_views.evaluate', side_effect=AssertionError('Must reuse grades')):
             self.assertTemplateUsed(self.client.get(url), 'solving_tests/result.html')
 
     def test_submitted_attempt_reopens_waiting_page_and_cannot_restart(self):
+        self.question.user_type, _ = TypeAnswer.objects.get_or_create(
+            type_code=5, defaults={'name': 'Free answer'})
+        self.question.save(update_fields=['user_type'])
         attempt = start_attempt(self.student, self.test)
         update_attempt(attempt.pk, 0, {'0': '4'}, finish=True)
         self.assertEqual(start_attempt(self.student, self.test, new=True).pk, attempt.pk)
         response = self.client.get(reverse('solving_tests:some_test_for_student', args=[self.test.name_slug_tests]))
         self.assertRedirects(response, reverse('solving_tests:attempt_result', args=[self.test.name_slug_tests, attempt.pk]))
+        self.assertTemplateUsed(self.client.get(response.url), 'solving_tests/submitted.html')

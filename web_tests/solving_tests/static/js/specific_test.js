@@ -57,23 +57,30 @@ document.addEventListener('DOMContentLoaded', async () => {
         const saved = JSON.parse(localStorage.getItem(key));
         if (saved?.deadline === state.deadline && state.server_now < state.deadline) pending = saved.changes || {};
     } catch (_) { /* Ignore a damaged local fallback. */ }
-    const restore = () => {
-        cards.forEach((card, index) => {
-            const answer = pending[index] ?? state.answers[index] ?? '';
-            const boxes = [...card.querySelectorAll('input[type="checkbox"]')];
-            if (boxes.length) {
-                let selected = [];
-                try { selected = JSON.parse(answer.slice('@answers:'.length)); } catch (_) { /* Empty answer. */ }
-                boxes.forEach(box => box.checked = selected.includes(box.value));
-            } else {
-                const field = card.querySelector('math-field');
-                const display = answer || field?.dataset.answerTemplate || '';
-                if (field && field.value !== display) field.value = display;
+    const appliedMathAnswers = new WeakMap();
+    const restoreCard = (card, index) => {
+        const answer = pending[index] ?? state.answers[index] ?? '';
+        const boxes = [...card.querySelectorAll('input[type="checkbox"]')];
+        if (boxes.length) {
+            let selected = [];
+            try { selected = JSON.parse(answer.slice('@answers:'.length)); } catch (_) { /* Empty answer. */ }
+            boxes.forEach(box => box.checked = selected.includes(box.value));
+        } else {
+            const field = card.querySelector('math-field');
+            const display = answer || field?.dataset.answerTemplate || '';
+            if (field && appliedMathAnswers.get(field) !== answer) {
+                // MathLive can serialize restored LaTeX differently. Compare
+                // answers before serialization and leave active editing alone.
+                if (!field.matches(':focus-within')) {
+                    if (field.value !== display) field.setValue(display, {silenceNotifications: true});
+                    appliedMathAnswers.set(field, answer);
+                }
             }
-            document.getElementById('nav-' + (index + 1))?.classList.toggle('completed',
-                boxes.length ? boxes.some(box => box.checked) : Boolean(answer.trim()));
-        });
+        }
+        document.getElementById('nav-' + (index + 1))?.classList.toggle('completed',
+            boxes.length ? boxes.some(box => box.checked) : Boolean(studentFieldAnswer(card.querySelector('math-field')).trim()));
     };
+    const restore = () => cards.forEach(restoreCard);
     const lock = value => {
         cards.forEach(card => {
             card.querySelectorAll('math-field').forEach(field => field.readOnly = value);
@@ -130,6 +137,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!card || finishing) return;
         const index = cards.indexOf(card);
         pending[index] = collect()[index];
+        const field = card.querySelector('math-field');
+        if (field) appliedMathAnswers.set(field, pending[index]);
         cache();
         setStatus('Сохраняем ответы…');
         clearTimeout(debounce);
@@ -137,6 +146,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
     document.addEventListener('input', changed);
     document.addEventListener('change', changed);
+    cards.forEach((card, index) => {
+        card.querySelector('math-field')?.addEventListener('blur', () => {
+            setTimeout(() => { if (!finishing && !finished) restoreCard(card, index); }, 0);
+        });
+    });
     const finish = () => {
         if (finishing || finished) return;
         finishing = true;

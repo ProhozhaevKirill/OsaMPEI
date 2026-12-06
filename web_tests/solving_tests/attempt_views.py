@@ -66,7 +66,7 @@ def attempt_api(request, slug_name, attempt_id):
             return JsonResponse(attempt_state(attempt), status=409)
         except (ValueError, TypeError):
             return JsonResponse({'error': 'Некорректный запрос сохранения.'}, status=400)
-    elif not attempt.result_id and not attempt.submitted_at and attempt.deadline <= timezone.now():
+    elif not attempt.result_id and (attempt.submitted_at or attempt.deadline <= timezone.now()):
         attempt = submit_attempt(attempt.pk)
     response = JsonResponse(attempt_state(attempt))
     response['Cache-Control'] = 'no-store'
@@ -77,7 +77,7 @@ def attempt_api(request, slug_name, attempt_id):
 def attempt_result(request, slug_name, attempt_id):
     attempt = get_object_or_404(TestAttempt.objects.select_related('test', 'result'),
         pk=attempt_id, student=request.user, test__name_slug_tests=slug_name)
-    if not attempt.result_id and not attempt.submitted_at and attempt.deadline <= timezone.now():
+    if not attempt.result_id and (attempt.submitted_at or attempt.deadline <= timezone.now()):
         attempt = submit_attempt(attempt.pk)
     if not attempt.result_id:
         if attempt.submitted_at:

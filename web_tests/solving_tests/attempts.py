@@ -47,6 +47,8 @@ def may_start(student, test):
 def start_attempt(student, test, *, new=False):
     # Serialize starts for one student, including when there is no attempt row yet.
     CustomUser.objects.select_for_update().get(pk=student.pk)
+    if not may_start(student, test):
+        raise PermissionError('Тест сейчас недоступен.')
     latest = TestAttempt.objects.filter(student=student, test=test).order_by('-attempt_number').first()
     if latest and latest.result_id is None:
         if latest.deadline <= timezone.now() and not latest.submitted_at:
@@ -55,8 +57,6 @@ def start_attempt(student, test, *, new=False):
         return latest
     if latest and not new:
         return latest
-    if not may_start(student, test):
-        raise PermissionError('Тест сейчас недоступен.')
     previous = StudentResult.objects.filter(student=student, test=test)
     number = max(previous.aggregate(n=Max('attempt_number'))['n'] or 0,
                  latest.attempt_number if latest else 0) + 1
@@ -70,6 +70,10 @@ def start_attempt(student, test, *, new=False):
         answers=[''] * len(questions))
 
 
+def requires_manual_grading(question):
+    return not question['exist_select'] and question['type_code'] == 5
+
+
 def evaluate(questions, answers, free_grades=None):
     points, details = 0, []
     free_grades = free_grades or {}
@@ -77,7 +81,7 @@ def evaluate(questions, answers, free_grades=None):
         answer = answers[index] if index < len(answers) else ''
         options = split_answers(expression['user_ans']) if expression['exist_select'] else []
         correct = [option for option, flag in zip(options, expression['true_ans'].split(';')) if flag == '1']
-        free = not expression['exist_select'] and expression['type_code'] == 5
+        free = requires_manual_grading(expression)
         if free:
             is_correct = free_grades.get(index)
         elif expression['exist_select']:
@@ -125,16 +129,20 @@ def finish_attempt(attempt_id, *, evaluation=None, expected_revision=None):
     return attempt
 
 
-def _submit_locked(attempt, now):
+def _submit_locked(attempt, now, *, defer_grading=False):
     if not attempt.result_id and not attempt.submitted_at:
         attempt.submitted_at = min(now, attempt.deadline)
         attempt.save(update_fields=['submitted_at'])
+    if not defer_grading and not attempt.result_id and not any(
+        requires_manual_grading(question) for question in attempt.questions
+    ):
+        _finish_locked(attempt, now)
 
 
 @transaction.atomic
-def submit_attempt(attempt_id):
+def submit_attempt(attempt_id, *, defer_grading=False):
     attempt = TestAttempt.objects.select_for_update().select_related('test').get(pk=attempt_id)
-    _submit_locked(attempt, timezone.now())
+    _submit_locked(attempt, timezone.now(), defer_grading=defer_grading)
     return attempt
 
 
@@ -155,9 +163,9 @@ def validate_changes(changes, length):
 def update_attempt(attempt_id, revision, changes, *, finish=False):
     attempt = TestAttempt.objects.select_for_update().select_related('student', 'test').get(pk=attempt_id)
     now = timezone.now()
-    if attempt.result_id or attempt.submitted_at:
+    if attempt.result_id:
         return attempt
-    if now >= attempt.deadline:
+    if attempt.submitted_at or now >= attempt.deadline:
         _submit_locked(attempt, now)
         return attempt
     if type(revision) is not int or revision != attempt.revision:

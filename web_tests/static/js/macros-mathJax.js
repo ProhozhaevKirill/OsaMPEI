@@ -1,6 +1,7 @@
 window.MathJax = {
     tex: {
         macros: {
+            placeholder: "\\text{\u25a1}",
             differentialD: "{\\,\\mathrm{d}}",
             infin: "\\, \\mathrm{\\infty}",
             tg: "\\mathrm{tan}",

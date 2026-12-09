@@ -10,6 +10,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!form) return;
     await customElements.whenDefined('math-field');
     const cards = [...document.querySelectorAll('.question-card')];
+    for (const field of form.ownerDocument.querySelectorAll('.free-text-answer')) {
+        field.mathModeSpace = '\\ ';
+        field.addEventListener('paste', event => {
+            const text = event.clipboardData?.getData('text/plain');
+            if (!text || !/\p{Script=Cyrillic}/u.test(text) ||
+                /[\\$^_{}]/.test(text) || event.clipboardData.types.includes('application/x-latex')) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            field.insert(text, {mode: 'text', format: 'text'});
+        }, {capture: true});
+    }
     const collect = () => cards.map(card => {
         const boxes = [...card.querySelectorAll('input[type="checkbox"]')];
         return boxes.length ? '@answers:' + JSON.stringify(boxes.filter(el => el.checked).map(el => el.value))
@@ -154,6 +165,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     const finish = () => {
         if (finishing || finished) return;
         finishing = true;
+        collect().forEach((answer, index) => {
+            if (answer !== (pending[index] ?? state.answers[index] ?? '')) pending[index] = answer;
+        });
+        cache();
         lock(true);
         clearTimeout(debounce);
         setStatus('Завершаем попытку…');
@@ -166,6 +181,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             .map(part => String(part).padStart(2, '0')).join(':');
         if (!seconds) finish();
     };
+    document.querySelector('.list-expr').inert = false;
+    form.querySelector('button[type="submit"]').disabled = false;
     tick();
     setInterval(tick, 250);
     const synchronize = () => {

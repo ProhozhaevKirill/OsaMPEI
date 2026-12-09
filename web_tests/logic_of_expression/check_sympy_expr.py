@@ -1,4 +1,4 @@
-import numpy as np
+import re
 import sympy as sp
 from .tex_to_sympy import Tex2Sympy as ts
 from .matrix import MasterMatrix as mm
@@ -41,8 +41,8 @@ class CheckAnswer:
         try:
             match self.type_ans:
                 case 1:  # число (целое или нецелое)
-                    teach = ts(self.teach_raw).get_result()
-                    stud = ts(self.stud_raw).get_result()
+                    teach = ts(self._normalize_decimal(self.teach_raw)).get_result()
+                    stud = ts(self._normalize_decimal(self.stud_raw)).get_result()
                     return self._compare_expr(teach, stud)
 
                 case 3: # symbolic
@@ -60,6 +60,13 @@ class CheckAnswer:
             return 0
 
 
+    @staticmethod
+    def _normalize_decimal(answer):
+        # Restrict decimal commas to a single numeric literal, not a list of arguments.
+        if re.fullmatch(r'[+-]?\d+(?:,|\{,\})\d+', answer):
+            return answer.replace('{,}', '.').replace(',', '.')
+        return answer
+
     def _compare_expr(self, f_expr, s_expr):
         """
         Сравнение двух выражений через SymPy с учётом eps.
@@ -67,7 +74,8 @@ class CheckAnswer:
         if not s_expr:
             return 0
         try:
-            diff = sp.simplify(f_expr + ' - (' + s_expr + ')')
+            # Parse decimals as exact rationals so the strict boundary is stable.
+            diff = sp.simplify(sp.sympify(f'({f_expr}) - ({s_expr})', rational=True))
         except Exception:
             return 0
         # Точное сравнение
@@ -75,6 +83,6 @@ class CheckAnswer:
             return int(diff == 0)
         # Сравнение с погрешностью
         try:
-            return int(bool(abs(diff) < self.eps))
+            return int(bool(abs(diff) < sp.Rational(str(self.eps))))
         except Exception:
             return 0

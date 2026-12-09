@@ -1,4 +1,6 @@
+import math
 import re
+from fractions import Fraction
 
 import numpy as np
 
@@ -16,28 +18,30 @@ def empty_matrix_template(answer):
 
 
 class MasterMatrix:
-    base_norm = {
-        'frobenius': lambda matrix: np.linalg.norm(matrix, 'fro'),
-        'one': lambda matrix: np.linalg.norm(matrix, 1),
-        'inf': lambda matrix: np.linalg.norm(matrix, np.inf),
-    }
-
     def __init__(self, all_expr, ans_r, ans_s, type_norm='', eps=0):
         self.all_expr = all_expr
         self.ans_r = ans_r
         self.ans_s = ans_s
         code = getattr(type_norm, 'type_code', type_norm)
         self.norm = {1: 'frobenius', 2: 'one', 3: 'inf', '': 'frobenius'}.get(code, code)
-        self.eps = float(eps or 0)
+        self.eps = Fraction(str(eps or 0))
 
     @staticmethod
-    def _number(cell):
+    def _decimal(value):
+        # Keep the original finite float range while comparing ordinary decimals exactly.
+        approximate = float(value)
+        if not math.isfinite(approximate):
+            raise ValueError('Matrix entries must be finite')
+        return Fraction(value) if approximate else Fraction(0)
+
+    @classmethod
+    def _number(cls, cell):
         cell = re.sub(r'\\[,;!]|\\(?:quad|qquad)\b|\s+', '', cell)
         fraction = re.fullmatch(r'([+-]?)\\(?:d?frac)\{([^{}]+)\}\{([^{}]+)\}', cell)
         if fraction:
             sign, numerator, denominator = fraction.groups()
-            return (-1 if sign == '-' else 1) * float(numerator) / float(denominator)
-        return float(cell)
+            return (-1 if sign == '-' else 1) * cls._decimal(numerator) / cls._decimal(denominator)
+        return cls._decimal(cell)
 
     def tex_to_np(self, expr):
         match = re.search(
@@ -55,10 +59,7 @@ class MasterMatrix:
         values = [[self._number(cell) for cell in row.split('&')] for row in rows]
         if not values or not values[0] or any(len(row) != len(values[0]) for row in values):
             raise ValueError('Matrix rows must have equal length')
-        result = np.array(values, dtype=float)
-        if not np.isfinite(result).all():
-            raise ValueError('Matrix entries must be finite')
-        return result
+        return np.array(values, dtype=object)
 
     def get_result(self):
         try:
@@ -68,6 +69,11 @@ class MasterMatrix:
                 return False
             if self.eps == 0:
                 return bool(np.array_equal(right, student))
-            return bool(self.base_norm[self.norm](right - student) <= self.eps)
+            difference = abs(right - student)
+            if self.norm == 'frobenius':
+                squared_distance = sum(value ** 2 for value in difference.flat)
+                return squared_distance <= self.eps ** 2
+            axis = {'one': 0, 'inf': 1}[self.norm]
+            return max(difference.sum(axis=axis)) <= self.eps
         except (ValueError, TypeError, KeyError, ZeroDivisionError, OverflowError):
             return False

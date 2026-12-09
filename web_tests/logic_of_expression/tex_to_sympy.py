@@ -10,9 +10,17 @@ class GetLexeme:
     DIGIT = '.1234567890'
     MATHFUNC = np.array(['log', 'ln',
                          'sin', 'cos', 'tan', 'cot',
-                         'arcsin', 'arccos', 'arctan', 'arccot',
+                         'asin', 'acos', 'atan', 'acot',
                          'sinh', 'cosh', 'tanh', 'coth'
                          ])
+    FUNCTION_NAMES = {
+        'tg': 'tan', 'ctg': 'cot',
+        'arcsin': 'asin', 'arccos': 'acos',
+        'arctg': 'atan', 'arctan': 'atan',
+        'arcctg': 'acot', 'arccot': 'acot',
+    }
+    FUNCTION_TOKEN = r'(?<![a-z0-9_\\])(?:\\operatorname\*?\s*\{([a-z]+)\}|\\?([a-z]+))(?![a-z0-9_])'
+
     TEXTEG = np.array(['frac', 'sqrt', 'rect'])
 
     def __init__(self, texExpr):
@@ -39,6 +47,13 @@ class GetLexeme:
             all_expr = all_expr.replace(replace_of_screen[i][0], replace_of_screen[i][1])
 
         all_expr = re.sub(r'\\(?:cdot|times)\b', '*', all_expr)
+        def normalize_function(match):
+            name = match.group(1) or match.group(2)
+            if match.group(1) and name in self.MATHFUNC:
+                return name
+            return self.FUNCTION_NAMES.get(name, match.group(0))
+
+        all_expr = re.sub(self.FUNCTION_TOKEN, normalize_function, all_expr)
         all_expr = self.remove_backslashes(all_expr)
 
         all_expr = all_expr.replace('dfrac', 'frac')
@@ -290,6 +305,8 @@ class Tex2Sympy(GetLexeme):
 
     def get_result(self):
         expression = self.navigate_for_main_tags().strip()
+        # A numeric or single-letter subscript is part of the symbol.
+        expression = re.sub(r'(?<=[a-z])_\s*\{([a-z]|\d+)\}', r'_\1', expression)
         expression = expression.replace('{', '(').replace('}', ')')
         expression = self.sq_for_math_func(expression)
         expression = self.addit_mult(expression)

@@ -245,22 +245,39 @@ math-field.answer.matrix-answer {
 
 /* Адаптивность */
 @media (max-width: 768px) {
+  .page-container {
+    display: block;
+  }
+
   .main-content {
-    width: calc(100% - 80px);
-    margin-left: 80px;
+    width: 100%;
+    margin-left: 0;
     padding: 12px;
   }
 
   .left-sidebar {
     box-sizing: border-box;
-    width: 80px;
-    padding: 8px;
+    position: static;
+    width: 100%;
+    height: auto;
+    padding: 8px 12px;
   }
 
   .sidebar-timer {
-    font-size: 0.8rem;
+    font-size: 0.9rem;
     padding: 0;
-    overflow-wrap: anywhere;
+    margin-bottom: 8px;
+  }
+
+  .sidebar-timer h4, .save-status {
+    margin: 0;
+  }
+
+  .navigation-sidebar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-top: 0;
   }
   header.shapka {
     flex-direction: column;

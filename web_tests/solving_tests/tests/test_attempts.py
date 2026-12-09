@@ -34,6 +34,19 @@ class AttemptTests(TestCase):
         self.test.expressions.add(self.question)
         self.client.force_login(self.student)
 
+    def test_symbolic_answer_accepts_equivalent_subscript_notation(self):
+        kind, _ = TypeAnswer.objects.get_or_create(type_code=3, defaults={'name': 'Symbolic'})
+        self.question.user_type = kind
+        self.question.user_ans = 'x^{2}+a_{1}'
+        self.question.save(update_fields=['user_type', 'user_ans'])
+        for answer, correct in (('x^2+a_1', True), ('x^2+a_2', False)):
+            with self.subTest(answer=answer):
+                attempt = start_attempt(self.student, self.test, new=True)
+                update_attempt(attempt.pk, 0, {'0': answer}, finish=True)
+                finish_attempt(attempt.pk)
+                attempt.refresh_from_db()
+                self.assertEqual(attempt.grading_details[0]['is_correct'], correct)
+
     def test_reopening_keeps_one_attempt_and_deadline(self):
         attempt = start_attempt(self.student, self.test)
         again = start_attempt(self.student, self.test)
